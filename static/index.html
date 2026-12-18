@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Handwriting Recognizer</title>
+<style>
+  :root { --bg:#14161a; --card:#1d2026; --fg:#e8eaed; --muted:#8b93a1; --accent:#6ea8fe; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font-family:system-ui,sans-serif;
+         display:flex; justify-content:center; padding:24px; }
+  .wrap { max-width:760px; width:100%; }
+  h1 { font-size:1.4rem; margin:0 0 4px; }
+  p.sub { color:var(--muted); margin:0 0 20px; }
+  .row { display:flex; gap:24px; flex-wrap:wrap; }
+  .card { background:var(--card); border-radius:12px; padding:16px; }
+  canvas#pad { background:#000; border-radius:8px; touch-action:none; cursor:crosshair; display:block;
+               width:280px; height:280px; }
+  .btns { margin-top:12px; display:flex; gap:8px; }
+  button { background:var(--accent); color:#0b1220; border:0; padding:8px 14px; border-radius:8px;
+           font-weight:600; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--fg); border:1px solid #3a3f4a; }
+  .result { flex:1; min-width:240px; }
+  #top { font-size:4rem; font-weight:700; line-height:1; min-height:4rem; }
+  .bar { display:flex; align-items:center; gap:8px; margin:6px 0; font-size:.9rem; }
+  .bar .name { width:24px; text-align:center; font-weight:600; }
+  .bar .track { flex:1; background:#2a2e36; border-radius:4px; height:10px; overflow:hidden; }
+  .bar .fill { background:var(--accent); height:100%; width:0; transition:width .15s; }
+  .bar .pct { width:48px; text-align:right; color:var(--muted); }
+  #preview { width:84px; height:84px; image-rendering:pixelated; border-radius:4px; background:#000; }
+  small { color:var(--muted); }
+  #msg { color:#f2b8b5; margin-top:8px; min-height:1.2em; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Handwriting Recognizer</h1>
+  <p class="sub">Draw a digit (or a letter if you trained on EMNIST). Prediction updates when you lift the pen.</p>
+  <div class="row">
+    <div class="card">
+      <canvas id="pad" width="280" height="280"></canvas>
+      <div class="btns">
+        <button id="predict">Predict</button>
+        <button id="clear" class="ghost">Clear</button>
+      </div>
+    </div>
+    <div class="card result">
+      <div id="top">–</div>
+      <div id="bars"></div>
+      <div style="margin-top:12px"><small>What the model sees (28×28):</small><br>
+        <canvas id="preview" width="28" height="28"></canvas></div>
+      <div id="msg"></div>
+    </div>
+  </div>
+</div>
+<script>
+const pad = document.getElementById('pad'), ctx = pad.getContext('2d');
+const prev = document.getElementById('preview'), pctx = prev.getContext('2d');
+let drawing = false, timer = null;
+
+function reset() {
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 280, 280);
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 20; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  document.getElementById('top').textContent = '–';
+  document.getElementById('bars').innerHTML = '';
+  pctx.clearRect(0, 0, 28, 28);
+  document.getElementById('msg').textContent = '';
+}
+reset();
+
+function pos(e) {
+  const r = pad.getBoundingClientRect();
+  return [(e.clientX - r.left) * 280 / r.width, (e.clientY - r.top) * 280 / r.height];
+}
+pad.addEventListener('pointerdown', e => {
+  drawing = true; clearTimeout(timer); pad.setPointerCapture(e.pointerId);
+  const [x, y] = pos(e); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 0.01, y); ctx.stroke();
+});
+pad.addEventListener('pointermove', e => {
+  if (!drawing) return; const [x, y] = pos(e); ctx.lineTo(x, y); ctx.stroke();
+});
+const end = () => { if (!drawing) return; drawing = false; timer = setTimeout(predict, 250); };
+pad.addEventListener('pointerup', end);
+pad.addEventListener('pointercancel', end);
+
+async function predict() {
+  const msg = document.getElementById('msg'); msg.textContent = '';
+  try {
+    const res = await fetch('/predict', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: pad.toDataURL('image/png') }) });
+    if (!res.ok) { msg.textContent = (await res.json()).detail || 'Error'; return; }
+    const d = await res.json();
+    if (d.blank) { msg.textContent = 'Draw something first.'; return; }
+    document.getElementById('top').textContent = d.predictions[0].label;
+    document.getElementById('bars').innerHTML = d.predictions.map(p =>
+      `<div class="bar"><span class="name">${p.label}</span><div class="track"><div class="fill" style="width:${p.prob*100}%"></div></div><span class="pct">${(p.prob*100).toFixed(1)}%</span></div>`).join('');
+    const img = pctx.createImageData(28, 28);
+    d.preview.forEach((v, i) => { const g = Math.round(v * 255); img.data.set([g, g, g, 255], i * 4); });
+    pctx.putImageData(img, 0, 0);
+  } catch (err) { msg.textContent = 'Could not reach the server.'; }
+}
+document.getElementById('predict').onclick = predict;
+document.getElementById('clear').onclick = reset;
+</script>
+</body>
+</html>
